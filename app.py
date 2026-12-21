@@ -2,6 +2,7 @@
 import streamlit as st
 import plotly.express as px
 import pandas as pd
+import hashlib
 
 from analysis import guess_column, load_csv, profile, kpis , rfm
 from charts import top_n_bar, trend_line, scatter, histogram
@@ -22,34 +23,64 @@ uploaded_file = st.file_uploader(
     type=["csv"]
 )
 
-# 4. Load a new file when its filename changes
-if uploaded_file is not None:
-    current_filename = st.session_state.get("filename")
+# Stop if no file is uploaded
+if uploaded_file is None:
+    for key in ["df", "filename", "file_signature", "profile_report"]:
+        st.session_state.pop(key, None)
 
-    if current_filename != uploaded_file.name:
-        try:
-            # Use our function from analysis.py to read the file
-            df = load_csv(uploaded_file)
+    st.info("Upload a CSV file to begin.")
+    st.stop()
 
-            # Save the data and filename across app reruns
-            st.session_state["df"] = df
-            st.session_state["filename"] = uploaded_file.name
 
-        except ValueError as e:
-            # Show a helpful message for known file problems
-            st.session_state.pop("df", None)
-            st.session_state.pop("filename", None)
-            st.error(str(e))
-            st.stop()
+# 4. Identify the uploaded file
+file_signature = (
+    uploaded_file.name,
+    hashlib.sha256(uploaded_file.getbuffer()).hexdigest()
+)
 
-        except Exception:
-            # Handle unexpected file-reading problems
-            st.session_state.pop("df", None)
-            st.session_state.pop("filename", None)
-            st.error(
-                "Could not read this file. Is it a valid CSV?"
+# Load the dataset if it is new
+if (
+    st.session_state.get("file_signature") != file_signature
+    or "df" not in st.session_state
+):
+    try:
+        df = load_csv(uploaded_file)
+
+        # Identify price column
+        price_col = (
+            "Price" if "Price" in df.columns
+            else "UnitPrice" if "UnitPrice" in df.columns
+            else None
+        )
+
+        # Calculate Sales if not already available
+        if "Quantity" in df.columns and price_col and "Sales" not in df.columns:
+            df["Sales"] = (
+                pd.to_numeric(df["Quantity"], errors="coerce").fillna(0)
+                * pd.to_numeric(df[price_col], errors="coerce").fillna(0)
             )
-            st.stop()
+
+        # Save dataset and file information
+        st.session_state["df"] = df
+        st.session_state["filename"] = uploaded_file.name
+        st.session_state["file_signature"] = file_signature
+
+        st.session_state.pop("profile_report", None)
+
+    except ValueError as e:
+        st.session_state.pop("df", None)
+        st.session_state.pop("filename", None)
+        st.session_state.pop("file_signature", None)
+        st.error(str(e))
+        st.stop()
+
+    except Exception:
+        st.session_state.pop("df", None)
+        st.session_state.pop("filename", None)
+        st.session_state.pop("file_signature", None)
+        st.error("Could not read this file. Is it a valid CSV?")
+        st.stop()
+
 
 # 5. Stop if no usable dataset is available
 if "df" not in st.session_state:
@@ -81,8 +112,15 @@ with st.sidebar:
         df, ["profit"]
     )
     order_guess = guess_column(
-        df, ["order id", "order number"]
+    df,
+    ["order id", "order number", "invoice no",
+     "invoiceno", "invoice number", "invoice"]
     )
+
+    # Prefer the exact Invoice column if available
+    if "Invoice" in df.columns:
+        order_guess = "Invoice"
+    
     date_guess = guess_column(
         df, ["order date", "date"]
     )
@@ -91,14 +129,15 @@ with st.sidebar:
     )
 
     # Required Sales column
-    sales_col = st.selectbox(
-        "Sales column",
-        columns,
-        index=columns.index(sales_guess)
-        if sales_guess in columns else 0,
-        key="sales_col"
-    )
+    sales_options = ["None"] + columns
 
+    sales_col = st.selectbox(
+    "Sales column (optional)",
+    sales_options,
+    index=sales_options.index(sales_guess)
+    if sales_guess in columns else 0,
+    key="sales_col"
+)
     # Optional columns: None is available as a choice
     profit_options = ["None"] + columns
     profit_col = st.selectbox(
@@ -145,17 +184,22 @@ with st.sidebar:
     )
 
 
-# 7. Create four tabs
-tab1, tab2, tab3, tab4 = st.tabs(
-    ["Overview", "Dashboard", "Ask", "Customers"]
+# 7. Create section navigation
+selected_section = st.radio(
+    "Navigate to:",
+    ["Overview", "Dashboard", "Customers"],
+    horizontal=True
 )
 
 # 8. Overview tab
-with tab1:
+if selected_section == "Overview":
     st.header("Dataset Overview")
 
-    # Generate the data quality report
-    report = profile(df)
+   # Generate the data quality report only once per uploaded dataset
+    if "profile_report" not in st.session_state:
+        st.session_state["profile_report"] = profile(df)
+
+    report = st.session_state["profile_report"]
 
     # Create four columns for summary metrics
     col1, col2, col3, col4 = st.columns(4)
@@ -184,12 +228,37 @@ with tab1:
 
     st.subheader("Business KPIs")
 
+    if date_col != "None" and sales_col != "None":
+        st.caption(
+            "Monthly growth compares the latest recorded month "
+            "with the previous month. Incomplete months may affect this metric."
+        )
+
+    if sales_col == "None":
+        st.info(
+            "Select a sales column in the sidebar "
+            "to calculate business KPIs."
+        )
+
     overview_cards = [
         ("Total Sales", overview_metrics["total_sales"], "currency"),
         ("Total Profit", overview_metrics["total_profit"], "currency"),
         ("Profit Margin", overview_metrics["margin_percent"], "percent"),
-        ("Number of Orders", overview_metrics["number_of_orders"], "integer"),
-        ("Average Order Value", overview_metrics["aov"], "currency"),
+
+        (
+            "Number of Orders" if order_col != "None"
+            else "Transaction Rows",
+            overview_metrics["number_of_orders"],
+            "integer"
+        ),
+
+        (
+            "Average Order Value" if order_col != "None"
+            else "Average Value per Row",
+            overview_metrics["aov"],
+            "currency"
+        ),
+
         ("Monthly Sales Growth", overview_metrics["growth_percent"], "percent")
     ]
 
@@ -212,7 +281,7 @@ with tab1:
 
         for col, (label, value, kind) in zip(cols, row_cards):
             if kind == "currency":
-                formatted_value = f"${value:,.2f}"
+                formatted_value = f"{value:,.2f}"
             elif kind == "percent":
                 formatted_value = f"{value:.2f}%"
             else:
@@ -253,8 +322,14 @@ with tab1:
 
 
 # 9. Dashboard tab
-with tab2:
+elif selected_section == "Dashboard":
     st.header("Dashboard")
+
+    if date_col != "None" and sales_col != "None":
+        st.caption(
+            "Monthly growth compares the latest recorded month "
+            "with the previous month. Incomplete months may affect this metric."
+    )
 
     metrics = kpis(
         df,
@@ -266,13 +341,26 @@ with tab2:
 
     # Display the KPIs that can be calculated
     cards = [
-        ("Total Sales", metrics["total_sales"], "currency"),
-        ("Total Profit", metrics["total_profit"], "currency"),
-        ("Profit Margin", metrics["margin_percent"], "percent"),
-        ("Number of Orders", metrics["number_of_orders"], "integer"),
-        ("Average Order Value", metrics["aov"], "currency"),
-        ("Monthly Sales Growth", metrics["growth_percent"], "percent"),
-    ]
+    ("Total Sales", metrics["total_sales"], "currency"),
+    ("Total Profit", metrics["total_profit"], "currency"),
+    ("Profit Margin", metrics["margin_percent"], "percent"),
+
+    (
+        "Number of Orders" if order_col != "None"
+        else "Transaction Rows",
+        metrics["number_of_orders"],
+        "integer"
+    ),
+
+    (
+        "Average Order Value" if order_col != "None"
+        else "Average Value per Row",
+        metrics["aov"],
+        "currency"
+    ),
+
+    ("Monthly Sales Growth", metrics["growth_percent"], "percent")
+]
 
     available_cards = [
         card for card in cards
@@ -313,12 +401,13 @@ with tab2:
     # Identify numerical columns
     numeric_cols = df.select_dtypes(include="number").columns.tolist()
 
-    # Identify categorical columns with 2 to 50 unique values
+    # Identify categorical columns using a sample to keep it fast
+    sample_for_cats = df.head(10000)
     category_cols = [
-        col for col in df.select_dtypes(
+        col for col in sample_for_cats.select_dtypes(
             include=["object", "string", "category"]
         ).columns
-        if 2 <= df[col].nunique() <= 50
+        if 2 <= sample_for_cats[col].nunique() <= 50
     ]
 
     # ---------------------------------
@@ -389,37 +478,21 @@ with tab2:
         and date_col in df.columns
         and sales_col in numeric_cols
     ):
-
-        fig = trend_line(df, date_col, sales_col)
+        # Get both the chart and the monthly grouped data
+        fig, monthly_data = trend_line(df, date_col, sales_col)
 
         st.plotly_chart(fig, use_container_width=True)
 
-        # Calculate monthly insight
-        trend_data = df[[date_col, sales_col]].copy()
-
-        trend_data[date_col] = pd.to_datetime(
-            trend_data[date_col],
-            errors="coerce"
-        )
-
-        trend_data = trend_data.dropna(subset=[date_col])
-
-        trend_data[date_col] = (
-            trend_data[date_col].dt.to_period("M").dt.to_timestamp()
-        )
-
-        monthly_data = trend_data.groupby(
-            date_col
-        )[sales_col].sum()
-
+        # Calculate monthly insight directly from the grouped data
         if not monthly_data.empty:
-            best_month = monthly_data.idxmax()
-            best_sales = monthly_data.max()
+            best_row = monthly_data.loc[monthly_data[sales_col].idxmax()]
+            best_month = best_row["Month"]
+            best_sales = best_row[sales_col]
 
             st.info(
                 f"Highest sales were recorded in "
                 f"{best_month.strftime('%B %Y')}, "
-                f"with total sales of ${best_sales:,.2f}."
+                f"with total sales of {best_sales:,.2f}."
             )
 
     else:
@@ -427,7 +500,6 @@ with tab2:
             "Select a valid date column and numerical Sales column "
             "in the sidebar to display the monthly trend."
         )
-
     # ---------------------------------
     # Chart 3: Scatter Plot
     # ---------------------------------
@@ -454,12 +526,18 @@ with tab2:
                 key="scatter_y"
             )
 
-        fig = scatter(df, x_col, y_col)
+        # Use a sample for plotting large datasets
+        scatter_df = df.sample(
+            n=min(len(df), 10000),
+            random_state=42
+        )
+
+        fig = scatter(scatter_df, x_col, y_col)
 
         st.plotly_chart(fig, use_container_width=True)
 
-        # Calculate correlation
-        correlation = df[[x_col, y_col]].corr().iloc[0, 1]
+        # Calculate correlation using the sample
+        correlation = scatter_df[[x_col, y_col]].corr().iloc[0, 1]
 
         if pd.notna(correlation):
             st.info(
@@ -471,7 +549,6 @@ with tab2:
         st.warning(
             "At least two numerical columns are required for a scatter plot."
         )
-
     # ---------------------------------
     # Chart 4: Histogram
     # ---------------------------------
@@ -506,7 +583,7 @@ with tab2:
 
 
 # 10. Ask tab
-with tab3:
+elif selected_section == "Ask":
     st.header("Ask InsightAI")
     st.write(
         "Natural-language data questions will be added here."
@@ -514,7 +591,7 @@ with tab3:
 
 
 # 11. Customers tab
-with tab4:
+elif selected_section == "Customers":
     st.header("Customer Analysis")
     st.write("Understand customer behaviour using RFM segmentation.")
     

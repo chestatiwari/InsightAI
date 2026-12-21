@@ -61,3 +61,13 @@ streamlit run app.py
 1. **In-Memory Data Scaling:** Because data processing runs purely in-memory with Pandas, uploading extremely large files (e.g., >200MB or multi-million rows) can cause high memory usage on standard machines.
 2. **Heuristic Column Matching:** Column guessing relies on keyword pattern matching; unconventional or non-English column names require manual selection through the sidebar.
 3. **Quantile Discretization in RFM:** RFM scoring uses quintiles (`pd.qcut`), which assumes an evenly distributed customer distribution; datasets with heavy ties or very few repeat purchases can produce skewed segment boundaries.
+<<<<<<< HEAD
+=======
+## Development Status
+
+V1 includes automated data profiling, business KPIs,
+interactive dashboards, and RFM customer segmentation.
+
+Natural-language analytics using LLM integration
+is planned for V2.
+>>>>>>> f248cbc (Prepare InsightAI V1 for deployment)

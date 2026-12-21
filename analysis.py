@@ -26,6 +26,19 @@ def kpis(
     order_col=None,
     date_col=None
 ):
+
+    # Skip business KPIs if no sales column is available
+    if sales_col is None or sales_col == "None" or sales_col not in df.columns:
+        return {
+            "total_sales": None,
+            "total_profit": None,
+            "margin_percent": None,
+            "number_of_orders": None,
+            "aov": None,
+            "growth_percent": None
+        }
+
+    
     # Convert selected columns safely to numbers
     sales = pd.to_numeric(
         df[sales_col], errors="coerce"
@@ -127,66 +140,67 @@ def load_csv(uploaded_file):
     # Return the successfully loaded DataFrame.
     return df
 
-def profile(df):
-    # Count the number of rows
-    rows = df.shape[0]
 
-    # Count the number of columns
+def profile(df, sample_size=100_000):
+    # Count the number of rows and columns
+    rows = df.shape[0]
     cols = df.shape[1]
 
-    # Count fully duplicated rows
+    # Count fully duplicated rows using the complete dataset
     duplicates = df.duplicated().sum()
-    # Count missing values in each column
-    missing_count = df.isna().sum()
 
-    # Calculate the percentage of missing values
+    # Calculate missing values using the complete dataset
+    missing_count = df.isna().sum()
     missing_percent = (missing_count / len(df)) * 100
-    
-    # Create a table showing missing values
+
     missing = pd.DataFrame({
         "Column": df.columns,
         "Missing": missing_count.values,
         "Missing %": missing_percent.round(1).values
     })
 
-    # Show columns with the most missing values first
     missing = missing.sort_values(
         by="Missing %",
         ascending=False
     )
 
-    # Create a table with information about each column
+    # Take a sample for expensive statistical calculations
+    if len(df) > sample_size:
+        sample_df = df.sample(
+            n=sample_size,
+            random_state=42
+        )
+    else:
+        sample_df = df
+
+    # Create column information using the sample
     types = pd.DataFrame({
         "Column": df.columns,
         "Type": df.dtypes.astype(str).values,
         "Non-null": df.notna().sum().values,
-        "Unique": df.nunique().values
+        "Unique (sample)": sample_df.nunique().values
     })
 
-    # Select columns that contain numeric data
-    numeric_df = df.select_dtypes(include="number")
-    # Store the outlier results for each numeric column
+    # Select numeric columns from the sample
+    numeric_df = sample_df.select_dtypes(include="number")
+
     outlier_rows = []
 
-    # Examine each numeric column one by one
+    # Calculate potential outliers using sampled values
     for column in numeric_df.columns:
-        # Calculate the first and third quartiles
         q1 = numeric_df[column].quantile(0.25)
         q3 = numeric_df[column].quantile(0.75)
 
-        # Calculate the interquartile range
         iqr = q3 - q1
 
-        # Calculate the lower and upper limits
         lower = q1 - 1.5 * iqr
         upper = q3 + 1.5 * iqr
-        # Count values outside the lower and upper limits
+
         outlier_count = (
             (numeric_df[column] < lower) |
             (numeric_df[column] > upper)
         ).sum()
 
-        # Save the results for this column
         outlier_rows.append({
             "Column": column,
             "Q1": round(q1, 2),
@@ -194,19 +208,20 @@ def profile(df):
             "IQR": round(iqr, 2),
             "Lower": round(lower, 2),
             "Upper": round(upper, 2),
-            "Outlier count": int(outlier_count)
+            "Outliers in sample": int(outlier_count)
         })
-    
-    # Create the final outlier table
+
     outliers = pd.DataFrame(
         outlier_rows,
         columns=[
             "Column", "Q1", "Q3", "IQR",
-            "Lower", "Upper", "Outlier count"
+            "Lower", "Upper", "Outliers in sample"
         ]
     )
 
-    # Return all the profiling results
+    # Calculate statistical summary using the sample
+    summary = sample_df.describe()
+
     return {
         "rows": rows,
         "cols": cols,
@@ -214,7 +229,9 @@ def profile(df):
         "missing": missing,
         "types": types,
         "outliers": outliers,
-        "describe": df.describe()
+        "describe": summary,
+        "sampled_rows": len(sample_df),
+        "is_sampled": len(sample_df) < len(df)
     }
 
 def rfm(df, customer_col, date_col, amount_col, invoice_col=None):
