@@ -3,6 +3,8 @@ import streamlit as st
 import plotly.express as px
 import pandas as pd
 import hashlib
+from pathlib import Path
+from io import BytesIO
 
 from analysis import guess_column, load_csv, profile, kpis , rfm
 from charts import top_n_bar, trend_line, scatter, histogram
@@ -15,13 +17,62 @@ st.set_page_config(
 
 # 2. Display the app title and description
 st.title("InsightAI - Business Analytics Copilot")
-st.write("Upload a CSV file to explore your business data.")
-
-# 3. Allow the user to upload a CSV file
-uploaded_file = st.file_uploader(
-    "Upload a CSV file",
-    type=["csv"]
+st.write(
+    "Explore our sample retail dataset or upload your own "
+    "CSV to uncover business insights."
 )
+
+# 3. Choose a dataset
+dataset_source = st.radio(
+    "Choose a dataset",
+    ["Try demo dataset", "Upload your own CSV"],
+    horizontal=True
+)
+
+if dataset_source == "Try demo dataset":
+    demo_path = (
+        Path(__file__).resolve().parent
+        / "demo"
+        / "retail_demo.csv"
+    )
+
+    if not demo_path.is_file():
+        st.error(
+            "Demo dataset is unavailable. "
+            "Please upload a CSV instead."
+        )
+        st.stop()
+
+    demo_bytes = demo_path.read_bytes()
+    uploaded_file = BytesIO(demo_bytes)
+    uploaded_file.name = demo_path.name
+
+    st.info(
+        "Demo: Online Retail II, a sample of 2011 "
+        "purchase transactions. Sales are in GBP; "
+        "profit data is not available."
+    )
+
+    st.markdown(
+        "[Kaggle Dataset]"
+        "(https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci)"
+        " | "
+        "[Original UCI Dataset and License]"
+        "(https://archive.ics.uci.edu/dataset/502/online+retail+ii)"
+    )
+
+    st.download_button(
+        "Download demo CSV (optional)",
+        data=demo_bytes,
+        file_name="retail_demo.csv",
+        mime="text/csv"
+    )
+
+else:
+    uploaded_file = st.file_uploader(
+        "Upload a CSV file",
+        type=["csv"]
+    )
 
 # Stop if no file is uploaded
 if uploaded_file is None:
@@ -32,8 +83,9 @@ if uploaded_file is None:
     st.stop()
 
 
-# 4. Identify the uploaded file
+# 4. Identify the selected dataset
 file_signature = (
+    dataset_source,
     uploaded_file.name,
     hashlib.sha256(uploaded_file.getbuffer()).hexdigest()
 )
@@ -65,7 +117,20 @@ if (
         st.session_state["filename"] = uploaded_file.name
         st.session_state["file_signature"] = file_signature
 
-        st.session_state.pop("profile_report", None)
+        for key in [
+            "profile_report",
+            "sales_col",
+            "profit_col",
+            "order_col",
+            "date_col",
+            "customer_col",
+            "bar_category",
+            "bar_value",
+            "scatter_x",
+            "scatter_y",
+            "histogram_col"
+        ]:
+            st.session_state.pop(key, None)
 
     except ValueError as e:
         st.session_state.pop("df", None)
@@ -382,7 +447,7 @@ elif selected_section == "Dashboard":
 
         for col, (label, value, kind) in zip(cols, row_cards):
             if kind == "currency":
-                formatted_value = f"${value:,.2f}"
+                formatted_value = f"{value:,.2f}"
             elif kind == "percent":
                 formatted_value = f"{value:.2f}%"
             else:

@@ -1,11 +1,22 @@
 # InsightAI - Business Analytics Copilot
 
+## Live Demo
+
+[Launch InsightAI](https://insightai-chestatiwari.streamlit.app/)
+
+Explore 21,513 real retail transaction rows using the
+built-in demo dataset, or upload your own CSV file.
+No dataset download is required to get started.
+
 ## What is InsightAI
 InsightAI is an interactive business analytics web application designed to help users explore and evaluate business datasets without writing manual code.
 It provides automated data quality profiling, core commercial KPI calculations, and interactive visual dashboards from uploaded CSV files.
 The platform also features customer segmentation using RFM analysis to translate raw transactional data into actionable business strategies.
 
 ## Features so far
+- **Built-in Demo Mode:** Instantly explore a curated
+  subset of the UCI Online Retail II dataset without
+  uploading a file.
 - **Flexible Data Ingestion:** Robust CSV file upload supporting multiple encodings (`utf-8`, `latin-1`) with automated column guessing.
 - **Data Quality Profiling:** Instant overview of dataset dimensions, duplicate row counts, missing value breakdowns, column data types, and IQR-based outlier detection.
 - **Executive Business KPIs:** Automated computation of Total Sales, Total Profit, Profit Margin, Total Orders, Average Order Value (AOV), and Month-over-Month Sales Growth.
